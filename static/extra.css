@@ -190,6 +190,13 @@
   background: var(--green); margin-right: 7px; vertical-align: 1px;
 }
 
+/* 设置 · AI 自填端点：状态在上、表单在下，中间一条细线隔开 */
+.ai-config { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ai-providers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+.ai-providers .faint { font-size: 11px; margin-right: 2px; }
+.ai-config .form-grid { gap: 12px 16px; }
+.ai-config input[type="password"] { font-family: var(--mono); letter-spacing: .02em; }
+
 /* style.css 在 720px 把侧栏压成横向条；板块列表要跟着变成可直接横滑的项，
    否则 #board-list 会作为单个 flex 项把板块挤成竖列。 */
 @media (max-width: 720px) {

@@ -264,7 +264,7 @@ a:hover { color: var(--accent-hi); }
 .form-row label .req { color: var(--red); }
 .form-row .hint { font-size: 11px; color: var(--faint); line-height: 1.6; }
 
-input[type=text], input[type=search], input[type=number], input[type=date], textarea, select {
+input[type=text], input[type=search], input[type=number], input[type=date], input[type=password], textarea, select {
   font-family: var(--sans); font-size: 13px;
   padding: 8px 11px; border: 1px solid var(--line-2); border-radius: 8px;
   background: var(--panel); color: var(--text); outline: none; width: 100%;

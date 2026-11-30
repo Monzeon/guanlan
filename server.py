@@ -5,6 +5,10 @@
 
     python server.py                 启动（默认 127.0.0.1:8790）
     python server.py --port 9000     指定端口
+
+AI 配置：设置 → AI 里填端点 / 模型 / Key，存 data/ai.json，保存即生效；
+也可用环境变量（设置页优先，显式配置不完整会报错，绝不静默换服务商）：
+
     set GL_AI_BASE_URL=...           OpenAI 兼容端点（可选）
     set GL_AI_MODEL=deepseek-chat    模型名（可选）
     set GL_AI_KEY=sk-...             API Key（可选）
@@ -1146,12 +1150,116 @@ WB_DEFAULT = {
     "model": "deepseek-v4.1-flash",
 }
 
+# 设置页里自己填的端点 / 模型 / Key：落在 data/ai.json，只在本机。
+# 状态接口只回尾号，不把 Key 原文回传给前端；优先级见 ai_config()。
+AI_FILE = storage.DATA_DIR / "ai.json"
+AI_FILE_LOCK = threading.Lock()
+
+
+def ai_user_settings() -> dict:
+    """读 data/ai.json；文件坏了就当没配过，不让它拖垮 AI。"""
+    data = _safe_json_read(AI_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def ai_normalize_base_url(raw: str) -> str:
+    """端点统一写成 base URL：去尾斜杠，也接受整条 /chat/completions。"""
+    value = (raw or "").strip().rstrip("/")
+    if value.endswith("/chat/completions"):
+        value = value[:-len("/chat/completions")].rstrip("/")
+    parsed = urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValidationError("端点要写成 http(s):// 开头的完整地址，例如 https://api.deepseek.com/v1")
+    if parsed.query or parsed.fragment:
+        raise ValidationError("端点不要带查询参数或 # 片段")
+    return value
+
+
+def ai_user_config() -> dict:
+    """设置页保存的自备配置；字段不全时照样返回，让错因说清楚。"""
+    data = ai_user_settings()
+    base = str(data.get("base_url") or "").strip().rstrip("/")
+    model = str(data.get("model") or "").strip()
+    key = str(data.get("key") or "").strip()
+    if not (base or model or key):
+        return {}
+    missing = [name for name, value in (("端点", base), ("模型", model), ("API Key", key)) if not value]
+    return {"base_url": base, "model": model, "key": key, "style": "openai",
+            "config_error": "自定义配置缺少 " + "、".join(missing) if missing else ""}
+
+
+def ai_save_user_settings(**patch) -> dict:
+    """整份重写 data/ai.json；写失败要说话，不能假装保存成功。"""
+    with AI_FILE_LOCK:
+        data = ai_user_settings()
+        data.update(patch)
+        try:
+            AI_FILE.parent.mkdir(parents=True, exist_ok=True)
+            temp = AI_FILE.with_name(AI_FILE.name + ".tmp")
+            temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temp, AI_FILE)
+        except OSError as e:
+            raise ValidationError(f"写不进 {AI_FILE}：{e}") from e
+    return data
+
+
+def ai_clear_user_settings() -> None:
+    with AI_FILE_LOCK:
+        try:
+            AI_FILE.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            raise ValidationError(f"删不掉 {AI_FILE}：{e}") from e
+
+
+def ai_config_view() -> dict:
+    """设置页要看的当前配置：终态、来源、端点、模型、Key 是否已设（只给尾号）。"""
+    cfg = ai_config()
+    custom = ai_user_config()
+    env_active = any(os.environ.get(name) for name in
+                     ("GL_AI_BASE_URL", "GL_AI_MODEL", "GL_AI_KEY"))
+    if cfg.get("style") == "disabled":
+        source = "disabled"
+    elif custom:
+        source = "custom"
+    elif env_active:
+        source = "env"
+    else:
+        source = "default"
+    key = str(cfg.get("key") or "")
+    return {
+        "source": source,
+        "source_label": {"custom": "设置里自填",
+                          "env": "环境变量 GL_AI_*",
+                          "default": "WorkBuddy 云 · 默认额度",
+                          "disabled": "已停用"}[source],
+        "ready": bool(cfg.get("base_url") and key and cfg.get("model")
+                      and not cfg.get("config_error")),
+        "base_url": cfg.get("base_url") or "",
+        "model": cfg.get("model") or "",
+        "key_set": bool(key),
+        # 只给自备 Key 的尾号；默认云额度那把不在这儿露。
+        "key_tail": key[-4:] if source == "custom" and len(key) > 8 else "",
+        "config_error": cfg.get("config_error") or "",
+        "updated_at": (str(ai_user_settings().get("updated_at") or "")
+                       if source == "custom" else ""),
+        "store": "data/ai.json",
+    }
+
 
 def ai_config() -> dict:
-    """GL_AI_* 优先；显式配置不完整时绝不悄悄切换到其他服务商。"""
+    """优先级：GL_AI_DISABLE=1（硬停用）> 设置页自填 > GL_AI_* 环境变量 > 默认云通道。
+
+    设置页是最新的一次显式选择，所以压过启动时设的环境变量；想回到环境变量
+    或默认，在设置页点「恢复默认」即可。显式配置不完整时绝不悄悄切换服务商。
+    """
     if os.environ.get("GL_AI_DISABLE") == "1":
         return {"base_url": "", "model": "", "key": "", "style": "disabled",
                 "config_error": "AI 已通过 GL_AI_DISABLE=1 停用"}
+    custom = ai_user_config()
+    if custom:
+        return custom
     env_base = (os.environ.get("GL_AI_BASE_URL") or "").rstrip("/")
     env_key = os.environ.get("GL_AI_KEY") or ""
     env_model = os.environ.get("GL_AI_MODEL") or ""
@@ -1162,6 +1270,62 @@ def ai_config() -> dict:
                 "style": "openai",
                 "config_error": "缺少 " + ", ".join(missing) if missing else ""}
     return {**WB_DEFAULT, "style": "wb", "config_error": ""}
+
+
+def ai_normalize_model(raw: str) -> str:
+    model = (raw or "").strip()
+    if not model:
+        raise ValidationError("模型名不能为空")
+    if len(model) > 80 or re.search(r"\s", model):
+        raise ValidationError("模型名里不该有空白，检查一下是不是粘多了")
+    return model
+
+
+def ai_normalize_key(raw: str) -> str:
+    key = (raw or "").strip()
+    if len(key) > 300 or re.search(r"\s", key):
+        raise ValidationError("API Key 里不该有空白，检查一下是不是多粘了空格或换行")
+    return key
+
+
+def ai_save_from_form(body: dict) -> dict:
+    """设置页「保存」：必须凑齐端点 + 模型 + Key；Key 留空表示沿用已存的。"""
+    base = ai_normalize_base_url(str(body.get("base_url") or ""))
+    model = ai_normalize_model(str(body.get("model") or ""))
+    key = ai_normalize_key(str(body.get("key") or ""))
+    if not key:
+        existing = ai_user_settings()
+        old_key = ai_normalize_key(str(existing.get("key") or ""))
+        old_base = str(existing.get("base_url") or "").strip().rstrip("/")
+        if old_key and base != old_base:
+            raise ValidationError("换了端点，请重新填这家服务商的 API Key；留空沿用的是上一家的 Key")
+        key = old_key
+    if not key:
+        raise ValidationError("API Key 不能为空：自备端点要填自己的 Key")
+    return ai_save_user_settings(
+        base_url=base, model=model, key=key,
+        updated_at=datetime.now().isoformat(timespec="seconds"))
+
+
+def ai_draft_config(body: dict) -> dict:
+    """把设置页表单变成一份不落盘的配置，供「测一下」用。
+
+    表单和当前生效配置一样时不要求重填 Key（页面不会回传 Key 原文），
+    并对默认云通道保留它自己的协议样式。
+    """
+    base = ai_normalize_base_url(str(body.get("base_url") or ""))
+    model = ai_normalize_model(str(body.get("model") or ""))
+    key = ai_normalize_key(str(body.get("key") or ""))
+    current = ai_config()
+    same = (base == str(current.get("base_url") or "").rstrip("/")
+            and model == str(current.get("model") or ""))
+    if not key and same:
+        key = str(current.get("key") or "")
+    if not key:
+        raise ValidationError("测试自备端点要带上 API Key")
+    return {"base_url": base, "model": model, "key": key,
+            "style": "wb" if same and current.get("style") == "wb" else "openai",
+            "config_error": ""}
 
 
 AI_LAST_USAGE: dict = {}
@@ -1273,12 +1437,13 @@ def _ai_opener(proxy: str = "") -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def ai_chat(messages: list[dict], max_tokens: int = 4000) -> str:
-    cfg = ai_config()
+def ai_chat(messages: list[dict], max_tokens: int = 4000, cfg: dict | None = None) -> str:
+    """发一轮对话。cfg 只用于「设置页测试草稿」，不落盘；默认读当前生效配置。"""
+    cfg = dict(cfg) if cfg is not None else ai_config()
     if cfg.get("config_error"):
         raise RuntimeError("AI 配置不完整：" + cfg["config_error"])
     if not (cfg["base_url"] and cfg["key"] and cfg["model"]):
-        raise RuntimeError("AI 未配置，请先设置 GL_AI_BASE_URL / GL_AI_MODEL / GL_AI_KEY")
+        raise RuntimeError("AI 未配置：在「设置 → AI」填端点 / 模型 / Key，或设置 GL_AI_* 环境变量")
     # 协议要求 messages[0] 是 system（WorkBuddy 数据面强制）
     if not messages or messages[0].get("role") != "system":
         messages = [{"role": "system", "content": "You are a helpful assistant."}, *messages]
@@ -1289,6 +1454,19 @@ def ai_chat(messages: list[dict], max_tokens: int = 4000) -> str:
         "model": cfg["model"], "messages": messages,
         "temperature": 0.2, "max_tokens": max_tokens,
     }
+    # 推理型模型默认先「思考」，推理内容先吃满 max_tokens：设置页 20 token 自检只会
+    # 拿到空正文，分类/摘要这类短输出也白烧额度（实测 100 token 里 57 个花在推理上）。
+    # 智谱 GLM-4.7 和百炼 DeepSeek 都认 {"thinking":{"type":"disabled"}}，默认关掉；
+    # 需要思考链时设 GL_AI_THINKING=1。
+    _model_l = (cfg.get("model") or "").lower()
+    _base_l = (cfg.get("base_url") or "").lower()
+    _thinking_off = (os.environ.get("GL_AI_THINKING") or "").strip().lower() \
+        not in {"1", "on", "true", "yes"}
+    if (not wb and _thinking_off
+            and (("bigmodel.cn" in _base_l and _model_l.startswith("glm-4.7"))
+                 or ("dashscope.aliyuncs.com" in _base_l
+                     and _model_l.startswith("deepseek")))):
+        payload["thinking"] = {"type": "disabled"}
     if wb:
         payload.update({"stream": True, "stream_options": {"include_usage": True}})
     headers = {"Content-Type": "application/json"}
@@ -1317,31 +1495,42 @@ def ai_chat(messages: list[dict], max_tokens: int = 4000) -> str:
             raise AIRefusal(REFUSAL_MESSAGE)
         return text
 
-    try:
+    def _call_once():
         try:
             return _call(_ai_opener(proxy))
         except urllib.error.HTTPError:
-            raise                      # 4xx/5xx 是业务错误，不重试
+            raise                      # 4xx/5xx 是业务错误，交给下面判定
         except (urllib.error.URLError, TimeoutError, socket.timeout):
             if not proxy:
                 raise
             # 代理隧道故障（典型：Tunnel connection failed: 502 Bad Gateway）
             # 自动回落直连一次，不让本机代理波动直接把失败甩给界面。
             return _call(_ai_opener(""))
-    except urllib.error.HTTPError as e:
-        # 不回显上游响应体，避免把账户或请求信息写入界面日志。
-        hint = {400: "请求或模型参数不被接受", 401: "密钥鉴权失败",
-                403: "端点、密钥或模型权限不匹配", 404: "接口路径或模型不存在",
-                429: "限流或额度耗尽"}.get(e.code, "上游服务错误")
-        raise RuntimeError(f"AI 调用失败 HTTP {e.code}：{hint}") from e
-    except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
-        reason = getattr(e, "reason", e)
-        hint = ""
-        if "Tunnel connection failed" in str(reason):
-            hint = "（本机代理隧道故障；AI 通道默认直连，仍失败请检查网络或设置 GL_AI_PROXY）"
-        raise RuntimeError(f"AI 网络连接失败：{reason}{hint}") from e
-    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
-        raise RuntimeError("AI 返回格式不兼容，请确认端点支持 OpenAI chat/completions") from e
+
+    # 免费档（智谱 Flash 等）高峰期常回 429「访问量过大」：直连时退避重试两次。
+    tries = 1 if wb else 3
+    for attempt in range(tries):
+        try:
+            return _call_once()
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < tries - 1:
+                time.sleep(2 * (attempt + 1))
+                continue
+            # 不回显上游响应体，避免把账户或请求信息写入界面日志。
+            hint = {400: "请求或模型参数不被接受", 401: "密钥鉴权失败",
+                    403: "端点、密钥或模型权限不匹配", 404: "接口路径或模型不存在",
+                    429: "限流或免费额度排队中（免费模型高峰期常见），稍后再试或换个模型"}.get(
+                        e.code, "上游服务错误")
+            raise RuntimeError(f"AI 调用失败 HTTP {e.code}：{hint}") from e
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
+            reason = getattr(e, "reason", e)
+            hint = ""
+            if "Tunnel connection failed" in str(reason):
+                hint = "（本机代理隧道故障；AI 通道默认直连，仍失败请检查网络或设置 GL_AI_PROXY）"
+            raise RuntimeError(f"AI 网络连接失败：{reason}{hint}") from e
+        except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
+            raise RuntimeError("AI 返回格式不兼容，请确认端点支持 OpenAI chat/completions") from e
+    raise RuntimeError("AI 调用失败：重试后仍未成功")
 
 
 INGEST_SYSTEM = """你是「观澜」认知平台的摄取模块。输入一篇文章，输出结构化 YAML。
@@ -6363,14 +6552,35 @@ def api_ai_instruct(conn, qs, body):
 
 @route_post("/api/ai/test")
 def api_ai_test(conn, qs, body):
+    """空请求体测当前生效配置；带表单字段则测设置页里还没保存的草稿。"""
+    draft = bool(str(body.get("base_url") or "").strip()
+                 or str(body.get("model") or "").strip()
+                 or str(body.get("key") or "").strip())
     try:
+        cfg = ai_draft_config(body) if draft else ai_config()
         answer = ai_chat([
             {"role": "system", "content": "连接测试，只回复 OK。"},
             {"role": "user", "content": "ping"},
-        ], max_tokens=20)
-        return {"ok": True, "answer": answer[:40], "model": ai_config()["model"]}
+        ], max_tokens=128, cfg=cfg)
+        return {"ok": True, "answer": answer[:40], "model": cfg["model"], "draft": draft}
     except RuntimeError as e:
         return {"error": str(e)}
+
+
+# ── AI 配置：设置页里自己填端点 / 模型 / Key ──────────
+
+@route_get("/api/ai/config")
+def api_ai_config(conn, qs):
+    return {"ok": True, **ai_config_view()}
+
+
+@route_post("/api/ai/config")
+def api_ai_config_save(conn, qs, body):
+    if body.get("reset") is True:
+        ai_clear_user_settings()
+        return {"ok": True, "reset": True, **ai_config_view()}
+    ai_save_from_form(body)
+    return {"ok": True, **ai_config_view()}
 
 
 # ── AI 路由 ──────────────────────────────────────────
@@ -6980,7 +7190,7 @@ def api_ai_status(conn, qs):
 try:
     import event_topics as _event_topics
     _event_topics.install(route_get, route_post, ValidationError=ValidationError)
-except Exception as _exc:  # 新板块装不上不能拖垮既有收存 / 阅读 / 圣经
+except Exception as _exc:  # 新板块装不上不能拖垮既有收存 / 阅读
     import traceback
     print(f"[event_topics] 路由装配失败：{type(_exc).__name__}: {_exc}", flush=True)
     traceback.print_exc()
@@ -7006,19 +7216,8 @@ except Exception as _exc:  # 阅读中心装不上不能拖垮整个应用
     print(f"[reading] 路由装配失败：{type(_exc).__name__}: {_exc}", flush=True)
     traceback.print_exc()
 
-# ── 圣经阅读地：第三个独立大板块的路由装配 ──────────────
-# 与阅读中心同样的注入式装配；独立数据表，不碰 clips / reading_items。
-try:
-    import bible as _bible
-    _bible.install(
-        route_get, route_post,
-        db=db, ai_chat=ai_chat, ai_config=ai_config,
-        ensure_logger=app_logger,   # 预热轮转日志，冷启动第一条堆栈也进 app.log
-    )
-except Exception as _exc:  # 新板块装不上不能拖垮整个应用
-    import traceback
-    print(f"[bible] 路由装配失败：{type(_exc).__name__}: {_exc}", flush=True)
-    traceback.print_exc()
+# 圣经板块已拆成独立应用「圣经阅读地」，单独维护、不在本仓库内。
+# 观澜不再装配 /api/bible/* 路由，也不带 bible 的前端资源。
 
 
 class Handler(BaseHTTPRequestHandler):

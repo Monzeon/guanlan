@@ -528,7 +528,7 @@
   const VIEW_TITLES = {
     "": "收存", "ask": "问", "search": "检索", "verdicts": "判断",
     "insight": "洞察", "review": "回顾", "more": "设置", "reading": "阅读中心",
-    "bible": "圣经阅读地", "events": "事件",
+    "events": "事件",
   };
   const ROUTES = [
     [/^\/?$/, viewVault],
@@ -553,9 +553,7 @@
     invalidateReadingIds();
     // 阅读中心是平级大板块：切侧栏、切整页布局、清掉上一视图的计时器。
     window.GLReading?.onRoute?.(path);
-    // 圣经阅读地是第三个平级大板块，后执行以便覆盖侧栏显隐。
-    window.GLBible?.onRoute?.(path);
-    // 事件是第四个平级板块，最后统一它的桌面侧栏与选中态。
+    // 事件是平级板块，最后统一它的桌面侧栏与选中态。
     window.GLEvents?.onRoute?.(path);
     const seq = ++routeSeq;
     if (!path.startsWith("/c/")) {
@@ -624,7 +622,7 @@
   function liveDraftOpen() {
     if (document.querySelector(".gl-modal-backdrop,.pal-backdrop")) return true;
     const path = currentPath();
-    // 不再对详情页/阅读页/圣经整页判「草稿」——否则 SSE 的 change 永远不重取，
+    // 不再对详情页/阅读页判「草稿」——否则 SSE 的 change 永远不重取，
     // 后台 PDF 抽取完成后详情页不会自动刷新出正文。真正在编辑的判断交给下面
     // 的字段检查（有非空输入才算草稿）；详情页与阅读页平时浏览是安全的，应允许刷新。
     const draftFields = [
@@ -4515,13 +4513,19 @@
 
   async function viewMore() {
     const seq = routeSeq;
-    const [st, list, outputs, lan, peerState, cloudState] = await Promise.all([
-      api("/api/ai/status"), api("/api/clips?limit=1"), api("/api/ai/outputs"),
+    const [st, aiCfg, list, outputs, lan, peerState, cloudState] = await Promise.all([
+      api("/api/ai/status"), api("/api/ai/config").catch(() => null),
+      api("/api/clips?limit=1"), api("/api/ai/outputs"),
       api("/api/lan").catch(() => null),
       api("/api/sync/peer/status").catch(() => null),
       api("/api/sync/cloud").catch(() => null),
     ]);
     if (seq !== routeSeq) return;
+
+    // 默认云额度不往表单里塞它的内部端点：用户要填的是「自己的」服务商。
+    // 环境变量和已保存的自备配置则回填，方便只改模型或换 Key。
+    const aiFormBase = aiCfg && aiCfg.source !== "default" ? aiCfg.base_url : "";
+    const aiFormModel = aiCfg && aiCfg.source !== "default" ? aiCfg.model : "";
 
     const needsPrivacyChoice = (cloudState && !cloudState.explicit_choice)
       || (lan && lan.mode && !lan.explicit_choice);
@@ -4538,17 +4542,61 @@
         </div>
         <div class="faint">云同步开启后，<span class="mono">data/cloud.json</span> 里的
           <span class="mono">secret</span> 等价于这份资料库的读权限，别把它当普通配置分享出去。</div>`) : "")
-      + panel("AI", st.channel, `
+      + panel("AI", aiCfg ? aiCfg.source_label : st.channel, `
         <div class="kv"><span class="k">状态</span><span class="v">${st.ready
-          ? `<span class="ok-dot"></span>可用` : `<span class="err-text">未配置</span>`}</span></div>
+          ? `<span class="ok-dot"></span>已配置` : `<span class="err-text">未配置</span>`}</span></div>
+        <div class="kv"><span class="k">通道</span><span class="v">${esc(st.channel)}</span></div>
         <div class="kv"><span class="k">模型</span><span class="v mono">${esc(st.model || "—")}</span></div>
         <div class="kv"><span class="k">端点</span><span class="v mono">${esc(st.endpoint || "—")}</span></div>
+        ${aiCfg ? `<div class="kv"><span class="k">API Key</span><span class="v">${aiCfg.key_set
+          ? (aiCfg.source === "default" ? "内置额度（不用自备）"
+            : aiCfg.source === "env" ? "环境变量里已设置"
+            : (aiCfg.key_tail ? `已设置 · 尾号 ${esc(aiCfg.key_tail)}` : "已设置"))
+          : `<span class="err-text">未设置</span>`}</span></div>` : ""}
         ${st.config_error ? `<div class="kv"><span class="k">问题</span>
           <span class="v err-text">${esc(st.config_error)}</span></div>` : ""}
-        <div class="filters" style="margin-top:14px">
-          ${st.ready ? `<button class="btn small ghost" id="ai-test">测一下通不通</button>` : ""}
-        </div>
-        <div class="faint">换模型、换 key 改环境变量后重启服务：GL_AI_BASE_URL / GL_AI_MODEL / GL_AI_KEY。</div>`)
+        ${aiCfg ? `
+          <div class="ai-config">
+            <div class="ai-providers">
+              <span class="faint">常用端点</span>
+              <button type="button" class="btn small ghost ai-provider" data-base="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+              <button type="button" class="btn small ghost ai-provider" data-base="https://api.moonshot.cn/v1" data-model="moonshot-v1-8k">Kimi</button>
+              <button type="button" class="btn small ghost ai-provider" data-base="https://dashscope.aliyuncs.com/compatible-mode/v1" data-model="qwen-plus">通义千问</button>
+              <button type="button" class="btn small ghost ai-provider" data-base="https://open.bigmodel.cn/api/paas/v4" data-model="glm-4-flash">智谱</button>
+            </div>
+            <div class="form-grid">
+              <div class="form-row full">
+                <label for="ai-base">端点 Base URL</label>
+                <input type="text" id="ai-base" value="${esc(aiFormBase)}"
+                  placeholder="https://api.deepseek.com/v1" spellcheck="false" autocomplete="off">
+                <span class="hint">OpenAI 兼容接口。粘整条 …/chat/completions 也行，保存时会自动去掉。</span>
+              </div>
+              <div class="form-row">
+                <label for="ai-model">模型</label>
+                <input type="text" id="ai-model" value="${esc(aiFormModel)}"
+                  placeholder="deepseek-chat" spellcheck="false" autocomplete="off">
+              </div>
+              <div class="form-row">
+                <label for="ai-key">API Key</label>
+                <input type="password" id="ai-key" value=""
+                  placeholder="${aiCfg.source === "custom" && aiCfg.key_tail
+                    ? `已保存（尾号 ${esc(aiCfg.key_tail)}），留空保持不变` : "sk-…"}"
+                  autocomplete="new-password" spellcheck="false">
+              </div>
+            </div>
+            <div class="filters" style="margin-top:12px">
+              <button class="btn small" id="ai-save">保存</button>
+              <button class="btn small ghost" id="ai-test">用当前表单测一下</button>
+              ${aiCfg.source === "custom" ? `<button class="btn small ghost danger" id="ai-reset">恢复默认</button>` : ""}
+            </div>
+            <div class="faint">Key 只存在本机 <span class="mono">data/ai.json</span>，页面只显示尾号；保存后立即生效，不用重启。
+              自备 Key 的调用费用由你自己的服务商结算，仍可用「恢复默认」回到云额度。</div>
+          </div>`
+          : `<div class="filters" style="margin-top:14px">
+               ${st.ready ? `<button class="btn small ghost" id="ai-test">测一下通不通</button>` : ""}
+             </div>
+             <div class="faint">服务端还没提供配置接口，重启观澜后再试；也可以改环境变量
+               GL_AI_BASE_URL / GL_AI_MODEL / GL_AI_KEY。</div>`}`)
       + panel("库", `共 ${list.total} 条 · 研究记录 ${outputs.outputs.length} 条`, `
         <div class="filters">
           <button class="btn small ghost" id="exp">导出 JSON</button>
@@ -4737,12 +4785,50 @@
     $("#th-light")?.addEventListener("click", () => setTheme("light"));
     $("#th-auto")?.addEventListener("click", themeFollowSystem);
 
-    $("#ai-test")?.addEventListener("click", (ev) => withBusy(ev.currentTarget, async () => {
+    const aiForm = () => ({
+      base_url: ($("#ai-base")?.value || "").trim(),
+      model: ($("#ai-model")?.value || "").trim(),
+      key: ($("#ai-key")?.value || "").trim(),
+    });
+
+    $$(".ai-provider").forEach((btn) => btn.addEventListener("click", () => {
+      const base = $("#ai-base"), model = $("#ai-model");
+      if (base) base.value = btn.dataset.base || "";
+      if (model) model.value = btn.dataset.model || "";
+      $("#ai-key")?.focus();
+      toast(`已填入 ${btn.textContent.trim()} 端点，补上 Key 再保存`);
+    }));
+
+    $("#ai-save")?.addEventListener("click", (ev) => withBusy(ev.currentTarget, async () => {
       try {
-        const r = await post("/api/ai/test", {});
+        const r = await post("/api/ai/config", aiForm());
+        toast(r.ready ? "已保存，AI 调用就用这套配置" : "已保存，但配置还不完整",
+          r.ready ? "ok" : "warn");
+        viewMore();
+      } catch (e) { toast(e.message, "err"); }
+    }));
+
+    $("#ai-test")?.addEventListener("click", (ev) => withBusy(ev.currentTarget, async () => {
+      const form = aiForm();
+      const draft = (form.base_url || form.model || form.key) ? form : {};
+      try {
+        const r = await post("/api/ai/test", draft);
         toast(`通了：${r.model}`);
       } catch (e) { toast(e.message, "err"); }
     }));
+
+    $("#ai-reset")?.addEventListener("click", async () => {
+      const yes = await glDialog({
+        message: "恢复默认 AI 配置？会删掉设置里自填的端点与 Key，回到 WorkBuddy 云额度（有环境变量则回到环境变量）。",
+        confirmText: "恢复默认", danger: true,
+      });
+      if (!yes) return;
+      try {
+        await post("/api/ai/config", { reset: true });
+        toast("已恢复默认配置");
+        viewMore();
+      } catch (e) { toast(e.message, "err"); }
+    });
     $("#exp").addEventListener("click", (ev) => withBusy(ev.currentTarget, async () => {
       const data = await api("/api/clips/export");
       downloadJSON(data, `guanlan-${today()}.json`);
