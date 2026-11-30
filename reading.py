@@ -121,7 +121,7 @@ def _like(q: str) -> str:
     """LIKE 模式，转义 % / _ / \\ 本身，避免用户输入变成通配符。
 
     用法：SQL 里必须同时写 ``LIKE ? ESCAPE '\\'``，否则转义不生效。
-    与 bible.py 的同名 helper 保持一致。
+    与旧版同名 helper 保持一致。
     """
     esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return "%" + esc + "%"
