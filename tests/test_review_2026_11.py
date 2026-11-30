@@ -22,7 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import bible  # noqa: E402
 import reading  # noqa: E402
 import seed  # noqa: E402
 
@@ -231,53 +230,6 @@ class ReadingLinkTests(_ReadingFixture):
         r = reading.api_link_create(self.conn, {}, {
             "src_kind": "clip", "src_id": "1", "dst_kind": "note", "dst_id": "99999"})
         self.assertIn("error", r)
-
-
-# ══════════════════════════════════════════════════════════
-# bible：导入即销毁
-# ══════════════════════════════════════════════════════════
-
-class BibleImportTests(unittest.TestCase):
-    def setUp(self):
-        self.conn = sqlite3.connect(":memory:")
-        self.conn.row_factory = sqlite3.Row
-        self.conn.executescript((ROOT / "bible_schema.sql").read_text(encoding="utf-8"))
-        self.addCleanup(self.conn.close)
-        bible.ensure(self.conn)
-        self.conn.execute(
-            """INSERT INTO bible_verses(book,chapter,verse,text,text_en,version)
-               VALUES ('GEN',1,1,'起初 神创造天地','', 'demo')""")
-        self.conn.execute(
-            """INSERT INTO bible_highlights(book,chapter,verse,start,end,quote,color,note)
-               VALUES ('GEN',1,1,0,4,'起初','','')""")
-        self.conn.execute(
-            """INSERT INTO bible_notes(book,chapter,verse,title,content_md,created_at,updated_at)
-               VALUES ('GEN',1,1,'n','c','','')""")
-        self.conn.execute(
-            """INSERT INTO bible_bookmarks(book,chapter,verse,label,created_at)
-               VALUES ('GEN',1,1,'b','')""")
-        self.conn.commit()
-
-    def test_invalid_import_does_not_wipe_bible(self):
-        """BUG-2：一条都过不了校验，却把整本经文删了还回 ok。"""
-        before = self.conn.execute("SELECT COUNT(*) n FROM bible_verses").fetchone()["n"]
-        r = bible.api_bible_import(self.conn, {}, {
-            "mode": "replace",
-            "verses": [{"book": "不存在的书", "chapter": "x", "verse": 1, "text": "t"}],
-        })
-        self.assertIn("error", r)
-        after = self.conn.execute("SELECT COUNT(*) n FROM bible_verses").fetchone()["n"]
-        self.assertEqual(before, after, "非法导入不得清空经文")
-
-    def test_replace_clears_annotations(self):
-        """BUG-1：覆盖导入留下旧标注（偏移属于旧译本），界面承诺会清空。"""
-        bible.api_bible_import(self.conn, {}, {
-            "mode": "replace",
-            "verses": [{"book": "创世记", "chapter": 1, "verse": 1, "text": "起初 神创造天地"}],
-        })
-        for table in ("bible_highlights", "bible_notes", "bible_bookmarks"):
-            n = self.conn.execute(f"SELECT COUNT(*) n FROM {table}").fetchone()["n"]
-            self.assertEqual(0, n, f"{table} 未随覆盖导入清空")
 
 
 # ══════════════════════════════════════════════════════════

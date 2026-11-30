@@ -16,14 +16,13 @@ import webview as _webview
 ROOT = Path(SPECPATH).resolve()          # noqa: F821  PyInstaller 注入
 _WV_LIB = Path(_webview.__file__).parent / "lib"
 
-# 资源解压到 sys._MEIPASS；server.py / bible.py / reading.py 通过
-# app_paths.RES_DIR 读它们，数据文件仍然落 D:\GuanlanData。
+# 资源解压到 sys._MEIPASS；server.py / reading.py 通过
+# app_paths.RES_DIR 读它们，数据文件独立存放、不进安装包。
 datas = [
     (str(ROOT / "static"), "static"),
     (str(ROOT / "app"), "app"),
     (str(ROOT / "schema.sql"), "."),
     (str(ROOT / "reading_schema.sql"), "."),
-    (str(ROOT / "bible_schema.sql"), "."),
     (str(ROOT / "event_topics_schema.sql"), "."),
     (str(ROOT / "vendor"), "vendor"),
 ]
@@ -49,7 +48,7 @@ binaries = []
 hiddenimports = [
     # 单入口里是函数内 import，静态分析容易漏，显式列全
     "app_paths", "launch", "server", "tray", "native_window", "storage",
-    "bible", "reading", "reading_ai", "event_topics", "pdf_text", "cloud_sync", "peer_sync", "seed",
+    "reading", "reading_ai", "event_topics", "pdf_text", "cloud_sync", "peer_sync", "seed",
     "win32gui", "win32api", "win32con", "win32process",
     "webview", "clr", "clr_loader", "bottle",
 ]

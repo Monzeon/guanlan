@@ -104,9 +104,9 @@
       if (vault) vault.hidden = true;
       if (rn) rn.hidden = false;
     } else {
-      // 圣经 / 事件有自己的外壳；这里不替它们提前显示收存侧栏。
+      // 事件有自己的外壳；这里不替它提前显示收存侧栏。
       if (rn) rn.hidden = true;
-      if (!path.startsWith("/bible") && !path.startsWith("/events") && vault) vault.hidden = false;
+      if (!path.startsWith("/events") && vault) vault.hidden = false;
     }
     $$("#sect-switch .sect-btn").forEach((b) =>
       b.classList.toggle("on", b.dataset.sect === (reading ? "reading" : "vault")));
@@ -2056,7 +2056,7 @@
   $$("#sect-switch .sect-btn").forEach((btn) => btn.addEventListener("click", () => {
     const sect = btn.dataset.sect;
     location.hash = sect === "reading" ? "#/reading"
-      : (sect === "bible" ? "#/bible" : (sect === "events" ? "#/events" : "#/"));
+      : (sect === "events" ? "#/events" : "#/");
   }));
   $("#reading-shelf-add")?.addEventListener("click", (e) => {
     e.preventDefault();

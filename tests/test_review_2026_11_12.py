@@ -19,75 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import bible  # noqa: E402
 import pdf_text  # noqa: E402
 import reading  # noqa: E402
-
-
-class BiblePartialImportTests(unittest.TestCase):
-    """覆盖导入：只挡坏文件，别把整本经文清掉；merge 别抹掉已有英文。"""
-
-    def setUp(self):
-        self.conn = sqlite3.connect(":memory:")
-        self.conn.row_factory = sqlite3.Row
-        self.conn.executescript((ROOT / "bible_schema.sql").read_text(encoding="utf-8"))
-        self.addCleanup(self.conn.close)
-        bible.ensure(self.conn)
-        # _resolve_book 归一成小写 id（'gen'），夹具必须用同一个 bid 才能命中 upsert
-        self.bid = bible._resolve_book("创世记")
-        self.conn.executemany(
-            """INSERT OR REPLACE INTO bible_verses(book,chapter,verse,text,text_en,version)
-               VALUES (?,1,?,'中文','','demo')""",
-            [(self.bid, v) for v in range(1, 11)])
-        self.conn.execute(
-            """UPDATE bible_verses SET text_en='In the beginning'
-               WHERE book=? AND chapter=1 AND verse=1""", (self.bid,))
-        self.conn.commit()
-
-    def _import(self, verses, mode="replace"):
-        return bible.api_bible_import(self.conn, {}, {"mode": mode, "verses": verses})
-
-    def test_partially_valid_replace_does_not_wipe_bible(self):
-        """BUG：31 行里只有 1 行合法，DELETE 照样执行，31101 节经文全没。"""
-        before = self.conn.execute("SELECT COUNT(*) n FROM bible_verses").fetchone()["n"]
-        bad = [{"book": "不存在的书", "chapter": 1, "verse": 1, "text": "t"}
-               for _ in range(9)]
-        r = self._import(bad + [{"book": "创世记", "chapter": 1, "verse": 1,
-                                 "text": "起初 神创造天地"}], "replace")
-        self.assertIn("error", r, "有跳过且合法数远少于现有，必须拒绝并保留")
-        self.assertEqual(before, self.conn.execute(
-            "SELECT COUNT(*) n FROM bible_verses").fetchone()["n"])
-
-    def test_full_replace_still_works(self):
-        """守卫不能把正常的完整覆盖挡掉（skipped=0 一律放行）。"""
-        verses = [{"book": "创世记", "chapter": 1, "verse": v, "text": f"新译本 {v}"}
-                  for v in range(1, 11)]
-        r = self._import(verses, "replace")
-        self.assertTrue(r.get("ok"), r)
-        self.assertEqual(10, self.conn.execute(
-            "SELECT COUNT(*) n FROM bible_verses").fetchone()["n"])
-        self.assertEqual("新译本 1", self.conn.execute(
-            "SELECT text FROM bible_verses WHERE book=? AND chapter=1 AND verse=1",
-            (self.bid,)).fetchone()["text"])
-
-    def test_merge_without_english_keeps_existing_text_en(self):
-        """BUG：merge 一条只带中文的经文，会把已有的 text_en 清成空串。"""
-        r = self._import([{"book": "创世记", "chapter": 1, "verse": 1,
-                            "text": "起初"}], "merge")
-        self.assertTrue(r.get("ok"), r)
-        row = self.conn.execute(
-            "SELECT text,text_en FROM bible_verses "
-            "WHERE book=? AND chapter=1 AND verse=1", (self.bid,)).fetchone()
-        self.assertEqual("起初", row["text"])
-        self.assertEqual("In the beginning", row["text_en"])
-
-    def test_merge_with_english_still_updates(self):
-        r = self._import([{"book": "创世记", "chapter": 1, "verse": 1,
-                            "text": "起初", "text_en": "Beginning"}], "merge")
-        self.assertTrue(r.get("ok"), r)
-        self.assertEqual("Beginning", self.conn.execute(
-            "SELECT text_en FROM bible_verses "
-            "WHERE book=? AND chapter=1 AND verse=1", (self.bid,)).fetchone()["text_en"])
 
 
 class ProgressDurationOnlyTests(unittest.TestCase):

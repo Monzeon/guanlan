@@ -225,24 +225,16 @@
    §9 覆盖区（特异性不足，逐条注明原因）
    ─────────────────────────────────────────────── */
 
-/* 阅读中心/圣经沉浸视图吃掉主区 padding 的规则在原文件里带 body 前缀，
+/* 阅读中心沉浸视图吃掉主区 padding 的规则在原文件里带 body 前缀，
    特异性更高；保留 immersi 布局不变，仅还原我 §3 对普通页面的留白 */
-body.rc-active .main, body.bl-active .main { padding: 0 !important; max-width: none !important; }
-
-/* 圣经板块底图：原规则带 [data-theme="dark"] 前缀特异性更高，
-   v2 将照片氛围整体压得更淡（0.20/0.32 → 0.10/0.16） */
-body.bl-active::before { opacity: .10 !important; }
-[data-theme="dark"] body.bl-active::before { opacity: .16 !important; filter: brightness(1.2) contrast(.95); }
+body.rc-active .main { padding: 0 !important; max-width: none !important; }
 
 /* extra.css 的 .note-preview-modal 用直写阴影，接管道浮层统一阴影 */
 .note-preview-modal { box-shadow: var(--shadow-hi) !important; }
 
 /* ───────────────────────────────────────────────
-   §10 阅读中心 / 圣经专属微调（bl-*/rc-* 前缀不外溢）
+   §10 阅读中心专属微调（rc-* 前缀不外溢）
    ─────────────────────────────────────────────── */
-.bl-paper { font-size: 16.5px; line-height: 1.95; }
-.bl-verse-no, .bl-vno { font-size: 10.5px; }
-
 @media (min-width: 1280px) {
   .rc-reader .reader-scroll .reader-body,
   .rc-reader .reader-pane { max-width: 720px; }

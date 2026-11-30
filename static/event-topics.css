@@ -1,6 +1,6 @@
 /* 观澜 · 桌面端事件专题。861px 以上生效，不覆盖 mobile.css。 */
 @media (min-width: 861px) {
-  #sect-switch { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  #sect-switch { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
   #sect-switch .sect-btn { min-height: 48px; padding: 7px 4px 6px; }
   #sect-switch .sect-btn svg { width: 16px; height: 16px; }
   #sect-switch .sect-btn > span:not(.sect-count) { font-size: 11px; overflow: visible; text-overflow: clip; }

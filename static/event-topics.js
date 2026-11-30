@@ -31,14 +31,13 @@
   function onRoute(path) {
     const active = isEvents(path);
     document.body.classList.toggle("ev-active", active);
-    const vault = $("#nav-vault"), reading = $("#nav-reading"), bible = $("#nav-bible");
+    const vault = $("#nav-vault"), reading = $("#nav-reading");
     const events = $("#nav-events");
     if (active) {
       if (vault) vault.hidden = true;
       if (reading) reading.hidden = true;
-      if (bible) bible.hidden = true;
       if (events) events.hidden = false;
-      // 只在进入事件时接管入口选中态；离开时交给阅读/圣经/收存各自的 onRoute，
+      // 只在进入事件时接管入口选中态；离开时交给阅读/收存各自的 onRoute，
       // 否则会把收存入口的高亮一起清掉。
       $$("#sect-switch .sect-btn").forEach((b) =>
         b.classList.toggle("on", b.dataset.sect === "events"));
