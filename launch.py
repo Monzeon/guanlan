@@ -118,8 +118,13 @@ def _is_guanlan_title(hwnd: int) -> bool:
     # 否则 find_window() 会把它当宿主，启动流程提前 return、宿主压根不开。
     if _class(hwnd) == TRAY_CLASS:
         return False
-    t = _title(hwnd)
-    return "观澜" in t or "GUANLAN" in t.upper() or f":{PORT}" in t
+    t = _title(hwnd).strip()
+    # 只认「标题以观澜开头」：以前的 "观澜" in t 会把标题里带这两个字的
+    # 别的程序（浏览器标签、聊天窗口）当成宿主窗口，启动器直接把焦点
+    # 甩到那个窗口上、自己不建窗。实测踩过：标题「分离观澜… - 豆包」。
+    if t.startswith("观澜") or t.upper().startswith("GUANLAN"):
+        return True
+    return "观澜" in t and f":{PORT}" in t
 
 
 def find_window(include_hidden: bool = False) -> int:
@@ -168,6 +173,8 @@ def tray_hidden_window() -> int:
             continue
         if not user32.IsWindow(hwnd) or user32.IsWindowVisible(hwnd):
             continue
+        if _class(hwnd) == TRAY_CLASS:
+            continue                     # 托盘守护自己的消息窗口，不是宿主
         if _is_guanlan_title(hwnd):
             return hwnd
     hidden = find_window(include_hidden=True)
